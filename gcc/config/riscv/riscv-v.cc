@@ -2814,7 +2814,7 @@ expand_vector_init_merge_repeating_sequence (rtx target,
 	  expand_broadcast (mask_int_mode, ops, vl);
 	}
 
-      emit_move_insn (mask, gen_lowpart (mask_bit_mode, dup));
+      emit_insn (gen_vreinterpret (mask_bit_mode, mask, dup));
 
       /* Step 2-2: Merge pattern according to the mask.  */
       unsigned int which = i;
@@ -3556,7 +3556,7 @@ shuffle_merge_patterns (struct expand_vec_perm_d *d)
 	  v.quick_push (gen_int_mode (value, QImode));
 	}
       emit_move_insn (tmp, v.build ());
-      emit_move_insn (mask, gen_lowpart (mask_mode, tmp));
+      emit_insn (gen_vreinterpret (mask_mode, mask, tmp));
     }
 
   /* TARGET = MASK ? OP0 : OP1.  */
