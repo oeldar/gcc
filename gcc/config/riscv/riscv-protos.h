@@ -822,6 +822,7 @@ bool strided_broadcast_p (rtx);
 bool gather_scatter_valid_offset_p (machine_mode);
 HOST_WIDE_INT estimated_poly_value (poly_int64, unsigned int);
 bool whole_reg_move_p (rtx *, machine_mode, int);
+bool whole_reg_mem_ok_p (machine_mode);
 bool whole_reg_loadstore_p (rtx dest, rtx src, rtx mask, rtx avl, rtx
 			    avl_type);
 bool splat_to_scalar_move_p (rtx *);
