@@ -1928,9 +1928,11 @@ legitimize_move (rtx dest, rtx *srcp)
        * load/store for the LMUL less than 1 and mask mode, so those case will
        * require one extra general purpose register, but it's not allowed during
        * LRA process, so we have a special move pattern used for LRA, which will
-       * defer the expansion after LRA.  */
+       * defer the expansion after LRA.  The same applies to modes that cannot
+       * use whole register load/store because of the target endianness.  */
       if ((known_lt (GET_MODE_SIZE (mode), BYTES_PER_RISCV_VECTOR)
-	   || GET_MODE_CLASS (mode) == MODE_VECTOR_BOOL)
+	   || GET_MODE_CLASS (mode) == MODE_VECTOR_BOOL
+	   || !whole_reg_mem_ok_p (mode))
 	  && lra_in_progress)
 	{
 	  emit_insn (gen_mov_lra (mode, Pmode, dest, src));
@@ -1938,7 +1940,8 @@ legitimize_move (rtx dest, rtx *srcp)
 	}
 
       if (known_ge (GET_MODE_SIZE (mode), BYTES_PER_RISCV_VECTOR)
-	  && GET_MODE_CLASS (mode) != MODE_VECTOR_BOOL)
+	  && GET_MODE_CLASS (mode) != MODE_VECTOR_BOOL
+	  && whole_reg_mem_ok_p (mode))
 	{
 	  /* Need to force register if mem <- !reg.  */
 	  if (MEM_P (dest) && !REG_P (src))
@@ -2609,6 +2612,7 @@ expand_tuple_move (rtx *ops)
   poly_int64 subpart_size = GET_MODE_SIZE (subpart_mode);
   unsigned int nf = get_nf (tuple_mode);
   bool fractional_p = known_lt (subpart_size, BYTES_PER_RISCV_VECTOR);
+  bool whole_p = !fractional_p && whole_reg_mem_ok_p (subpart_mode);
 
   if (REG_P (ops[0]) && CONST_VECTOR_P (ops[1]))
     {
@@ -2683,7 +2687,7 @@ expand_tuple_move (rtx *ops)
 
       /* Non-fractional LMUL has whole register moves that don't require a
 	 vsetvl for VLMAX.  */
-      if (fractional_p)
+      if (!whole_p)
 	emit_vlmax_vsetvl (subpart_mode, ops[4]);
       if (MEM_P (ops[1]))
 	{
@@ -2700,7 +2704,7 @@ expand_tuple_move (rtx *ops)
 		}
 	      rtx mem = gen_rtx_MEM (subpart_mode, ops[3]);
 
-	      if (fractional_p)
+	      if (!whole_p)
 		{
 		  rtx operands[] = {subreg, mem};
 		  emit_vlmax_insn_lra (code_for_pred_mov (subpart_mode),
@@ -2725,7 +2729,7 @@ expand_tuple_move (rtx *ops)
 		}
 	      rtx mem = gen_rtx_MEM (subpart_mode, ops[3]);
 
-	      if (fractional_p)
+	      if (!whole_p)
 		{
 		  rtx operands[] = {mem, subreg};
 		  emit_vlmax_insn_lra (code_for_pred_mov (subpart_mode),
@@ -6456,6 +6460,17 @@ estimated_poly_value (poly_int64 val, unsigned int kind)
   return val.coeffs[0] + val.coeffs[1] * over_min_vlen / TARGET_MIN_VLEN;
 }
 
+/* Return true if memory moves in vector mode MODE may use the whole-register
+   loads and stores vl<nf>re<eew>.v and vs<nf>r.v.  vs<nf>r.v only exists
+   with EEW=8 and writes the bytes of the register in order.  On big-endian
+   targets that is the memory layout of MODE only if its elements are bytes,
+   so other modes must use vle<sew>.v and vse<sew>.v instead.  */
+bool
+whole_reg_mem_ok_p (machine_mode mode)
+{
+  return !BYTES_BIG_ENDIAN || GET_MODE_UNIT_SIZE (mode) == 1;
+}
+
 /* Return true it is whole register-register move.  */
 bool
 whole_reg_move_p (rtx *ops, machine_mode mode, int avl_type_index)
@@ -6485,7 +6500,8 @@ bool
 whole_reg_loadstore_p (rtx dest, rtx src, rtx mask, rtx avl, rtx avl_type)
 {
   machine_mode mode = GET_MODE (dest);
-  if (!multiple_p (GET_MODE_SIZE (mode), BYTES_PER_RISCV_VECTOR))
+  if (!multiple_p (GET_MODE_SIZE (mode), BYTES_PER_RISCV_VECTOR)
+      || !whole_reg_mem_ok_p (mode))
     return false;
 
   if (((memory_operand (dest, mode)

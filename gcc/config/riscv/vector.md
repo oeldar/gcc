@@ -1268,7 +1268,8 @@
 (define_insn_and_split "*mov<mode>_whole"
   [(set (match_operand:V_WHOLE 0 "reg_or_mem_operand" "=vr, m,vr")
 	(match_operand:V_WHOLE 1 "reg_or_mem_operand" "  m,vr,vr"))]
-  "TARGET_VECTOR && !TARGET_XTHEADVECTOR"
+  "TARGET_VECTOR && !TARGET_XTHEADVECTOR
+   && riscv_vector::whole_reg_mem_ok_p (<MODE>mode)"
   "@
    vl%m1re<sew>.v\t%0,%1
    vs%m1r.v\t%1,%0
@@ -1279,6 +1280,23 @@
 	      (use (reg:SI VTYPE_REGNUM))])]
   ""
   [(set_attr "type" "vldr,vstr,vmov")
+   (set_attr "mode" "<MODE>")])
+
+;; Whole vector modes that cannot use whole register load/store (see
+;; riscv_vector::whole_reg_mem_ok_p).  As for "*mov<mode>_fract", only
+;; register moves are allowed here, so that LRA reloads memory operands
+;; through "*mov<V:mode><P:mode>_lra" and its scratch register for vsetvl.
+(define_insn_and_split "*mov<mode>_whole_reg"
+  [(set (match_operand:V_WHOLE 0 "register_operand" "=vr")
+	(match_operand:V_WHOLE 1 "register_operand" " vr"))]
+  "TARGET_VECTOR && !TARGET_XTHEADVECTOR
+   && !riscv_vector::whole_reg_mem_ok_p (<MODE>mode)"
+  "#"
+  "&& 1"
+  [(parallel [(set (match_dup 0) (match_dup 1))
+	      (use (reg:SI VTYPE_REGNUM))])]
+  ""
+  [(set_attr "type" "vmov")
    (set_attr "mode" "<MODE>")])
 
 ;; Full-register moves like vmv1r.v require a valid vtype.
@@ -1358,10 +1376,12 @@
   [(set_attr "type" "vmov")
    (set_attr "mode" "<MODE>")])
 
-(define_expand "@mov<V_FRACT:mode><P:mode>_lra"
+;; Used for fractional vector modes, and for whole vector modes that cannot
+;; use whole register load/store.
+(define_expand "@mov<V:mode><P:mode>_lra"
   [(parallel
-    [(set (match_operand:V_FRACT 0 "reg_or_mem_operand")
-	  (match_operand:V_FRACT 1 "reg_or_mem_operand"))
+    [(set (match_operand:V 0 "reg_or_mem_operand")
+	  (match_operand:V 1 "reg_or_mem_operand"))
    (clobber (match_scratch:P 2))])]
   "TARGET_VECTOR && (lra_in_progress || reload_completed)"
 {})
@@ -1374,9 +1394,9 @@
   "TARGET_VECTOR && (lra_in_progress || reload_completed)"
 {})
 
-(define_insn_and_split "*mov<V_FRACT:mode><P:mode>_lra"
-  [(set (match_operand:V_FRACT 0 "reg_or_mem_operand" "=vr, m,vr")
-	(match_operand:V_FRACT 1 "reg_or_mem_operand" "  m,vr,vr"))
+(define_insn_and_split "*mov<V:mode><P:mode>_lra"
+  [(set (match_operand:V 0 "reg_or_mem_operand" "=vr, m,vr")
+	(match_operand:V 1 "reg_or_mem_operand" "  m,vr,vr"))
    (clobber (match_scratch:P 2 "=&r,&r,r"))]
   "TARGET_VECTOR && (lra_in_progress || reload_completed)"
   "#"
@@ -1387,8 +1407,8 @@
       emit_insn (gen_rtx_SET (operands[0], operands[1]));
   else
     {
-      riscv_vector::emit_vlmax_vsetvl (<V_FRACT:MODE>mode, operands[2]);
-      riscv_vector::emit_vlmax_insn_lra (code_for_pred_mov (<V_FRACT:MODE>mode),
+      riscv_vector::emit_vlmax_vsetvl (<V:MODE>mode, operands[2]);
+      riscv_vector::emit_vlmax_insn_lra (code_for_pred_mov (<V:MODE>mode),
 				          riscv_vector::UNARY_OP, operands, operands[2]);
     }
   DONE;

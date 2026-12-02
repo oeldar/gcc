@@ -10035,8 +10035,12 @@ riscv_for_each_saved_v_reg (poly_int64 &remaining_size,
 	}
     }
 
-  /* Select the mode where LMUL is 1 and SEW is largest.  */
+  /* Select the mode where LMUL is 1 and SEW is largest.  On big-endian
+     targets only byte elements can use whole register loads and stores,
+     see riscv_vector::whole_reg_mem_ok_p.  */
   machine_mode m1_mode = TARGET_VECTOR_ELEN_64 ? RVVM1DImode : RVVM1SImode;
+  if (BYTES_BIG_ENDIAN)
+    m1_mode = RVVM1QImode;
 
   if (prologue)
     {
