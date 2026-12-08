@@ -11,5 +11,8 @@ vint64m8_t test_vlmul_ext_v_i64m2_i64m8(vint64m2_t op1) {
   return __riscv_vlmul_ext_v_i64m2_i64m8(op1);
 }
 
-/* { dg-final { scan-assembler-times {vmv1r.v\s+v[0-9]+,\s*v[0-9]+} 2 } } */
-/* { dg-final { scan-assembler-times {vmv2r.v\s+v[0-9]+,\s*v[0-9]+} 2 } } */
+/* { dg-final { scan-assembler-times {vmv1r.v\s+v[0-9]+,\s*v[0-9]+} 2 { target le } } } */
+/* { dg-final { scan-assembler-times {vmv2r.v\s+v[0-9]+,\s*v[0-9]+} 2 { target le } } } */
+/* On big-endian, the source is already in the first registers of the
+   result, so no move is needed.  */
+/* { dg-final { scan-assembler-not {vmv[1248]r\.v} { target be } } }*/

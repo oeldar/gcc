@@ -1743,6 +1743,21 @@ public:
   }
 };
 
+/* Set TARGET to SRC with a different LMUL, so that element I of TARGET is
+   elemet I of SRC.  This is what vlmul_ext and vlmul_trunc require, and
+   on big-endian trargets is not what a lowpart subreg does, since that
+   selects the last bytes of the larger mode.  Return TARGET.  */
+static rtx
+emit_vlmul_resize (rtx target, rtx src)
+{
+  machine_mode mode = GET_MODE (target);
+  rtx dest = REG_P (target) ? target : gen_reg_rtx (mode);
+  emit_insn (gen_vlmul_resize (mode, dest, force_reg (GET_MODE (src), src)));
+  if (dest != target)
+    emit_move_insn (target, dest);
+  return target;
+}
+
 class vlmul_ext : public function_base
 {
 public:
@@ -1757,6 +1772,8 @@ public:
       return NULL_RTX;
     tree arg = CALL_EXPR_ARG (e.exp, 0);
     rtx src = expand_normal (arg);
+    if (BYTES_BIG_ENDIAN)
+      return emit_vlmul_resize (e.target, src);
     emit_move_insn (gen_lowpart (e.vector_mode (), e.target), src);
     return e.target;
   }
@@ -1772,6 +1789,8 @@ public:
     if (!e.target)
       return NULL_RTX;
     rtx src = expand_normal (CALL_EXPR_ARG (e.exp, 0));
+    if (BYTES_BIG_ENDIAN)
+      return emit_vlmul_resize (e.target, src);
     emit_move_insn (e.target, gen_lowpart (GET_MODE (e.target), src));
     return e.target;
   }
