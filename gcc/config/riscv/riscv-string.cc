@@ -1631,10 +1631,6 @@ expand_strcmp (rtx result, rtx src1, rtx src2, rtx nbytes,
 {
   gcc_assert (TARGET_VECTOR);
 
-  /* We don't support big endian.  */
-  if (BYTES_BIG_ENDIAN)
-    return false;
-
   bool with_length = nbytes != NULL_RTX;
 
   if (with_length
