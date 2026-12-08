@@ -1109,6 +1109,42 @@
   [(set_attr "type" "vector")
    (set_attr "mode" "<MODE>")])
 
+;; Change the LMUL of a vector without changing its elements: element I
+;; of the result is element I of the source, as vlmul_ext and vlmul_trunc
+;; require.  Element 0 is in the lowest-numbered register of the group on
+;; either endianess, but a big-endian lowpart subreg would select the last
+;; bytes of the larger mode, and a subreg at byte 0 is not valid within a
+;; single register.  Keep  both modes until the hard registers are known and
+;; then move between the first register of the two groups.
+(define_insn_and_split "@vlmul_resize<mode>"
+  [(set (match_operand:V 0 "register_operand" "=vr")
+	(unspec:V [(match_operand 1 "vector_any_register_operand" "vr")]
+		  UNSPEC_VLMUL_RESIZE))]
+  "TARGET_VECTOR"
+  "#"
+  "&& reload_completed"
+  [(const_int 0)]
+  {
+    machine_mode src_mode = GET_MODE (operands[1]);
+    unsigned int dest_regno = REGNO (operands[0]);
+    unsigned int src_regno = REGNO (operands[1]);
+
+    if (dest_regno == src_regno)
+      emit_note (NOTE_INSN_DELETED);
+    else if (known_le (GET_MODE_SIZE (<MODE>mode), GET_MODE_SIZE (src_mode)))
+      /* Truncation: copy the first register of the source.  */
+      emit_insn (gen_rtx_SET (operands[0],
+			     gen_rtx_REG (<MODE>mode, src_regno)));
+    else
+      /* Extension: copy the source into the first registers of the
+	 destination, the rest is undefined.  */
+      emit_insn (gen_rtx_SET (gen_rtx_REG (src_mode, dest_regno),
+			      operands[1]));
+    DONE;
+  }
+  [(set_attr "type" "vector")
+   (set_attr "mode" "<MODE>")])
+
 ;; This pattern is used to hold the AVL operand for
 ;; RVV instructions that implicitly use VLMAX AVL.
 ;; RVV instruction implicitly use GPR that is ultimately
