@@ -1975,6 +1975,11 @@
 ;;   (set (reg/v:DI 135 [ <retval> ])
 ;;           (sign_extend:DI (subreg:SI (reg:DI 134 [ _1 ]) 0)))
 ;;
+;; The example above is for little-endian.  On big-endian the low 32 bits
+;; of a DImode value are at byte offset 4, so the second insn is instead
+;; (sign_extend:DI (subreg:SI (reg:DI 134 [ _1 ]) 4)).  Match the subreg
+;; with subreg_lowpart_operator so that both forms are accepted.
+;;
 ;; The reason we can remove signe_extend is because currently the vl value
 ;; returned by the vsetvl instruction ranges from 0 to 65536 (uint16_t), and
 ;; bits 17 to 63 (including 31) are always 0, so there is no change after
@@ -1985,15 +1990,15 @@
 (define_insn_and_split "*vsetvldi_no_side_effects_si_extend"
   [(set (match_operand:DI 0 "register_operand")
         (sign_extend:DI
-          (subreg:SI
-		    (unspec:DI
+          (match_operator:SI 7 "subreg_lowpart_operator"
+		    [(unspec:DI
 		      [(match_operand:P 1 "vector_length_operand")
 		       (match_operand 2 "const_int_operand")
 		       (match_operand 3 "const_int_operand")
 		       (match_operand 4 "const_int_operand")
 		       (match_operand 5 "const_int_operand")
 		       (match_operand 6 "const_int_operand")]
-		      UNSPEC_VSETVL) 0)))]
+		      UNSPEC_VSETVL)])))]
   "TARGET_VECTOR && TARGET_64BIT"
   "#"
   "&& 1"
