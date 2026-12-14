@@ -1367,7 +1367,9 @@ expand_const_vector_duplicate_repeating (rtx target, rvv_builder *builder)
   else
     dup = expand_vector_broadcast (builder->new_mode (), ele);
 
-  emit_move_insn (result, gen_lowpart (mode, dup));
+  /* ELE has the elements of sequence in the order of the register,
+     element I of the sequence in the I-th least significant bits.  */
+  emit_move_insn (result, reinterpret_vector (mode, dup));
 
   if (result != target)
     emit_move_insn (target, result);
@@ -2553,23 +2555,30 @@ slide1_sew64_helper (int unspec, machine_mode mode, machine_mode demote_mode,
   rtx ta = gen_int_mode (get_prefer_tail_policy (), Pmode);
   rtx ma = gen_int_mode (get_prefer_mask_policy (), Pmode);
   rtx merge = RVV_VUNDEF (demote_mode);
+  /* The two halves of a 64-bit element are adjacent 32-bit elements of
+     DEMOTE_MODE, the low half first, as in the register.  */
   /* Handle vslide1<ud>_tu.  */
   if (register_operand (ops[2], mode)
       && rtx_equal_p (ops[1], CONSTM1_RTX (GET_MODE (ops[1]))))
     {
-      merge = gen_lowpart (demote_mode, ops[2]);
+      merge = reinterpret_vector (demote_mode, ops[2]);
       ta = ops[6];
       ma = ops[7];
     }
 
+  bool subreg_p = reinterpret_subreg_p (demote_mode, mode);
+  rtx dest = (subreg_p ? gen_lowpart (demote_mode, ops[0])
+		       : gen_reg_rtx (demote_mode));
+
   emit_insn (gen_pred_slide (unspec, demote_mode, temp,
 			     CONSTM1_RTX (demote_mask_mode), merge,
-			     gen_lowpart (demote_mode, ops[3]),
+			     reinterpret_vector (demote_mode, ops[3]),
 			     demote_scalar_op1, vl_x2, ta, ma, ops[8]));
-  emit_insn (gen_pred_slide (unspec, demote_mode,
-			     gen_lowpart (demote_mode, ops[0]),
+  emit_insn (gen_pred_slide (unspec, demote_mode, dest,
 			     CONSTM1_RTX (demote_mask_mode), merge, temp,
 			     demote_scalar_op2, vl_x2, ta, ma, ops[8]));
+  if (!subreg_p)
+    emit_move_insn (ops[0], reinterpret_vector (mode, dest));
 
   if (!rtx_equal_p (ops[1], CONSTM1_RTX (GET_MODE (ops[1])))
       && !rtx_equal_p (ops[2], RVV_VUNDEF (GET_MODE (ops[2]))))
@@ -2925,7 +2934,7 @@ expand_vec_init (rtx target, rtx vals)
 	{
 	  rtx ele = v.get_merged_repeating_sequence ();
 	  rtx dup = expand_vector_broadcast (v.new_mode (), ele);
-	  emit_move_insn (target, gen_lowpart (mode, dup));
+	  emit_move_insn (target, reinterpret_vector (mode, dup));
 	  return;
 	}
 
@@ -3648,8 +3657,13 @@ shuffle_consecutive_patterns (struct expand_vec_perm_d *d)
     index = index - new_vlen;
   rtx sel = gen_const_vector_dup (sel_mode, index);
   rtx op = elt >= vlen ? d->op0 : d->op1;
-  emit_vlmax_gather_insn (gen_lowpart (vmode, d->target),
-			  gen_lowpart (vmode, op), sel);
+  /* Each element of VMODE holds CONSECUTIVE_NUM elements of D->VMODE in
+     the order of the register.  */
+  bool subreg_p = reinterpret_subreg_p (vmode, d->vmode);
+  rtx target = subreg_p ? gen_lowpart (vmode, d->target) : gen_reg_rtx (vmode);
+  emit_vlmax_gather_insn (target, reinterpret_vector (vmode, op), sel);
+  if (!subreg_p)
+    emit_move_insn (d->target, reinterpret_vector (d->vmode, target));
   return true;
 }
 
@@ -4081,15 +4095,35 @@ shuffle_even_odd_patterns (struct expand_vec_perm_d *d)
 	 VLA/VLS modes under -mrvv-vector-bits=zvl.  Keep these lowpart
 	 subreg workarounds for now.  */
       rtx tmp = gen_reg_rtx (vmode);
+      /* On big-endian targets a lowpart subreg denotes the last half of
+	 VMODE in memory, while vnsrl writes the first elements of the
+	 register, so a spill of the subreg would store the result in the
+	 wrong half of the slot.  Compute each half in its own VMODE_HALF
+	 register instead oand reinterpret it in VMODE for the slide.  Both
+	 modes fit in a single register.  */
+      rtx low = BYTES_BIG_ENDIAN ? gen_reg_rtx (vmode_half)
+				 : gen_lowpart (vmode_half, d->target);
+      rtx high = BYTES_BIG_ENDIAN ? gen_reg_rtx (vmode_half)
+				 : gen_lowpart (vmode_half, tmp);
+      /* Element I of VMODE_ELEN2X holds elements 2 * I and 2 * I + 1 of
+	 VMODE in its low and high half, as in the register.  */
       rtx ops_shift1[]
-	= {gen_lowpart (vmode_half, d->target),
-	   gen_lowpart (vmode_elen2x, d->op0), gen_int_mode (shift_amt, Pmode)};
+	= {low,
+	   reinterpret_vector (vmode_elen2x, d->op0),
+	   gen_int_mode (shift_amt, Pmode)};
       rtx ops_shift2[]
-	= {gen_lowpart (vmode_half, tmp), gen_lowpart (vmode_elen2x, d->op1),
+	= {high,
+	   reinterpret_vector (vmode_elen2x, d->op1),
 	   gen_int_mode (shift_amt, Pmode)};
       emit_vlmax_insn (icode, BINARY_OP, ops_shift1);
       emit_vlmax_insn (icode, BINARY_OP, ops_shift2);
-      rtx ops[] = {d->target, d->target, tmp, gen_int_mode (vlen / 2, Pmode)};
+      rtx first = d->target;
+      if (BYTES_BIG_ENDIAN)
+	{
+	  first = reinterpret_vector (vmode, low);
+	  tmp = reinterpret_vector (vmode, high);
+	}
+      rtx ops[] = {d->target, first, tmp, gen_int_mode (vlen / 2, Pmode)};
       icode = code_for_pred_slide (UNSPEC_VSLIDEUP, vmode);
       emit_vlmax_insn (icode, SLIDEUP_OP_MERGE, ops);
       return true;
@@ -4265,7 +4299,7 @@ shuffle_bswap_pattern (struct expand_vec_perm_d *d)
 
   /* Step-1: Move op0 to src with VHI mode.  */
   rtx src = gen_reg_rtx (vhi_mode);
-  emit_move_insn (src, gen_lowpart (vhi_mode, d->op0));
+  emit_move_insn (src, reinterpret_vector (vhi_mode, d->op0));
 
   /* Step-2: Shift right 8 bits to dest.  */
   rtx dest = expand_binop (vhi_mode, lshr_optab, src, gen_int_mode (8, Pmode),
@@ -4280,7 +4314,7 @@ shuffle_bswap_pattern (struct expand_vec_perm_d *d)
 		       NULL_RTX, 0, OPTAB_DIRECT);
 
   /* Step-5: Move src to target with VQI mode.  */
-  emit_move_insn (d->target, gen_lowpart (d->vmode, dest));
+  emit_move_insn (d->target, reinterpret_vector (d->vmode, dest));
 
   return true;
 }
@@ -6469,6 +6503,43 @@ bool
 whole_reg_mem_ok_p (machine_mode mode)
 {
   return !BYTES_BIG_ENDIAN || GET_MODE_UNIT_SIZE (mode) == 1;
+}
+
+/* Return true if the contents of a vector register in mode FROM can be
+   reinterpreted in mode TO with a lowpart subreg.  A reinterpretation keeps
+   the bits of the register, so that element I of a mode with SEW bits is in
+   bits [I * SEW, (I + 1) * SEW) of the register (group) in both modes.  On
+   little-endian targets that is what a subreg describes.  On big-endian
+   targets it is only trye if both modes have the same size and the same
+   element size, see riscv_can_change_mode_class.  */
+bool
+reinterpret_subreg_p (machine_mode to, machine_mode from)
+{
+  if (!BYTES_BIG_ENDIAN || to == from)
+    return true;
+
+  return (known_eq (GET_MODE_SIZE (to), GET_MODE_SIZE (from))
+	 && GET_MODE_UNIT_SIZE (to) == GET_MODE_UNIT_SIZE (from));
+}
+
+/* Return the contents of vector X reinterpreted in data mode MODE, which
+   covers the same registers as the mode of X: element I of a mode with SEW
+   bits is in bits [I * SEW, (I + 1) * SEW) of the register (group) in both
+   modes.  Use this instead of gen_lowpart when an expansion relies on the
+   layout of the register rather than on the layout in memory.  */
+rtx
+reinterpret_vector (machine_mode mode, rtx x)
+{
+  machine_mode from = GET_MODE (x);
+  if (from == mode)
+    return x;
+
+  if (reinterpret_subreg_p (mode, from))
+    return gen_lowpart (mode, x);
+
+  rtx tmp = gen_reg_rtx (mode);
+  emit_insn (gen_vreinterpret (mode, tmp, force_reg (from, x)));
+  return tmp;
 }
 
 /* Return true it is whole register-register move.  */

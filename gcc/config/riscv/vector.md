@@ -1063,13 +1063,43 @@
 
 (define_expand "@vreinterpret<mode>"
   [(set (match_operand:V_VLS 0 "register_operand")
-	(match_operand 1 "vector_any_register_operand"))]
+	(unspec:V_VLS [(match_operand 1 "vector_any_register_operand")]
+		      UNSPEC_VREINTERPRET))]
   "TARGET_VECTOR"
   {
-    emit_move_insn (operands[0], gen_lowpart (<MODE>mode, operands[1]));
-    DONE;
+    if (riscv_vector::reinterpret_subreg_p (<MODE>mode,
+					   GET_MODE (operands[1])))
+      {
+	emit_move_insn (operands[0], gen_lowpart (<MODE>mode, operands[1]));
+	DONE;
+      }
   }
 )
+
+;; A reinterpret keeps the contents of the register: element I of a mode
+;; with SEW bits in in bits [I * SEW, (I + 1) * SEW) of the register group
+;; in both modes.  On big-endian targets a subreg that changes the element
+;; size describnes the layout in memory instead (see
+;; riscv_can_change_mode_class), so keep the source in tis own mode until
+;; its hard register is known and then alias that register in the new mode.
+(define_insn_and_split "*vreinterpret_data<mode>"
+  [(set (match_operand:V_VLS 0 "register_operand" "=vr")
+	(unspec:V_VLS [(match_operand 1 "vector_any_register_operand" "vr")]
+		       UNSPEC_VREINTERPRET))]
+  "TARGET_VECTOR"
+  "#"
+  "&& reload_completed"
+  [(set (match_dup 0) (match_dup 1))]
+  {
+    if (REGNO (operands[0]) == REGNO (operands[1]))
+      {
+	emit_note (NOTE_INSN_DELETED);
+	DONE;
+      }
+    operands[1] = gen_rtx_REG (<MODE>mode, REGNO (operands[1]));
+  }
+  [(set_attr "type" "vector")
+   (set_attr "mode" "<MODE>")])
 
 (define_expand "@vreinterpret<mode>"
   [(set (match_operand:VB_VLS 0 "register_operand")

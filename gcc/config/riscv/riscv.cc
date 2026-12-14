@@ -4256,8 +4256,12 @@ riscv_legitimize_move (machine_mode mode, rtx dest, rtx src)
 	      else
 		result = gen_reg_rtx (smode);
 
+	      /* I == 0 extracts the low half.  On big-endian targets that
+		 is the second 32-bit element of the 64-bit value.  */
+	      unsigned int elt = BYTES_BIG_ENDIAN ? index + num - 1 - i
+						  : index + i;
 	      riscv_vector::emit_vec_extract (result, v,
-					      gen_int_mode (index + i, Pmode));
+					      gen_int_mode (elt, Pmode));
 
 	      /* The low-part must be zero-extended when ELEN == 32 and
 		 mode == 64.  */
@@ -13321,6 +13325,30 @@ riscv_can_change_mode_class (machine_mode from, machine_mode to,
       && maybe_ne (GET_MODE_PRECISION (from), GET_MODE_PRECISION (to))
       && !ordered_p (BITS_PER_RISCV_VECTOR, GET_MODE_PRECISION (from)))
       return false;
+
+  /* On big-endian targets a subreg ddescribes the layout of a value in
+     memory, where vle<sew>.v and vse<sew>.v store each element with its
+     most significant byte first.  In an RVV register, element I of a mode
+     with SEW bits is always in bits [I * SEW, (I + 1) * SEW), with its least
+     significant byte first.  A mode change that changes the element size,
+     or that changes between an RVV mode and a non-RVV mode, is therefore not
+     a no-op on a vector register.  For example, byte 0 of
+     (subreg:RVVM1QI (reg:RVVM1HI) 0) is the most significant byte of
+     element 0, but the register has tthe least significant byte there.
+
+     Reject such mode changes, so that the value is stored in one mode and
+     loaded in the other, which gives the semantics of the subreg.  Code that
+     wants to reinterpret the contents of a register uses @vreinterpret
+     instead.  */
+  if (BYTES_BIG_ENDIAN && reg_classes_intersect_p (V_REGS, rclass))
+    {
+      bool from_vector_p = riscv_vector_mode_p (from);
+      if (from_vector_p != riscv_vector_mode_p (to))
+	return false;
+      if (from_vector_p
+	 && GET_MODE_UNIT_SIZE (from) != GET_MODE_UNIT_SIZE (to))
+	return false;
+    }
 
   return !reg_classes_intersect_p (FP_REGS, rclass);
 }
