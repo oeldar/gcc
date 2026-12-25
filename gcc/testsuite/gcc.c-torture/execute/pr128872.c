@@ -61,6 +61,18 @@ f9 (uchar b, uchar c)
   return r;
 }
 
+__attribute__((noipa)) uchar
+f10 (unsigned short b, unsigned short c)
+{
+  return c >= b ? (uchar) (c - b) : 0;
+}
+
+__attribute__((noipa)) uchar
+f11 (unsigned int b, unsigned int c)
+{
+  return c >= b ? (uchar) (c - b) : 0;
+}
+
 int
 main (void)
 {
@@ -78,6 +90,14 @@ main (void)
 	if (f9 (b, c) != d)
 	  __builtin_abort ();
 	if (f6 (b, c * 7) != (c * 7 >= b ? (uchar) (c * 7 - b) : 0))
+	  __builtin_abort ();
+	/* The result is no wider than the narrowed subtraction.  */
+	unsigned short b16 = b * 200, c16 = c * 200;
+	long d10 = (long) c16 - b16;
+	if (f10 (b16, c16) != (d10 >= 0 ? d10 & 255 : 0))
+	  __builtin_abort ();
+	int d11 = c * 7 - b;
+	if (f11 (b, c * 7) != (d11 >= 0 ? d11 & 255 : 0))
 	  __builtin_abort ();
       }
   /* The signed subtraction does not overflow and is sign-extended.  */

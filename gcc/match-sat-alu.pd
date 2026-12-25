@@ -173,7 +173,10 @@ along with GCC; see the file COPYING3.  If not see
      subtraction must be wider than X or unsigned and as wide as X.  A
      narrower subtraction drops bits that the saturating subtraction keeps,
      and a signed subtraction of the same width is sign-extended by the
-     conversion while the saturating result is zero-extended.  */
+     conversion while the saturating result is zero-extended.  A narrower
+     unsigned subtraction is fine if the result is no wider than it, as in
+     (T) (X - Y) with T narrower than X, because the dropped bits are then
+     dropped from the result too.  */
   (cond^ (ge:c @0 @1) (convert? (minus@2 (convert1? @0) (convert1? @1)))
 		    integer_zerop)
   (if (INTEGRAL_TYPE_P (TREE_TYPE (@0))
@@ -181,7 +184,9 @@ along with GCC; see the file COPYING3.  If not see
        && (TYPE_PRECISION (TREE_TYPE (@2)) > TYPE_PRECISION (TREE_TYPE (@0))
 	   || (TYPE_PRECISION (TREE_TYPE (@2))
 	       == TYPE_PRECISION (TREE_TYPE (@0))
-	       && TYPE_UNSIGNED (TREE_TYPE (@2)))))))
+	       && TYPE_UNSIGNED (TREE_TYPE (@2)))
+	   || (TYPE_UNSIGNED (TREE_TYPE (@2))
+	       && TYPE_PRECISION (type) <= TYPE_PRECISION (TREE_TYPE (@2)))))))
  (match (unsigned_integer_sat_sub @0 @1)
   /* SAT_U_SUB = (X - Y) * (X > Y), and the commuted comparison.  */
   (mult:c (minus @0 @1) (convert (gt:c @0 @1)))
@@ -203,7 +208,9 @@ along with GCC; see the file COPYING3.  If not see
        && (TYPE_PRECISION (TREE_TYPE (@2)) > TYPE_PRECISION (TREE_TYPE (@0))
 	   || (TYPE_PRECISION (TREE_TYPE (@2))
 	       == TYPE_PRECISION (TREE_TYPE (@0))
-	       && TYPE_UNSIGNED (TREE_TYPE (@2)))))))
+	       && TYPE_UNSIGNED (TREE_TYPE (@2)))
+	   || (TYPE_UNSIGNED (TREE_TYPE (@2))
+	       && TYPE_PRECISION (type) <= TYPE_PRECISION (TREE_TYPE (@2)))))))
  /* The wrapped difference exceeds the minuend exactly when the subtraction
     borrows, so a source that names the difference and then tests it against
     the minuend is a saturating subtract.  */
